@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs'
-import { hoyColombiaISO, normalizarNombre, validarFormatoCedula } from '@/lib/asistencia'
+import { normalizarNombre, validarFormatoCedula } from '@/lib/asistencia'
 
 /**
  * Lectura del Excel de personal (ej.: "ACTIVOS 22 NOV.xlsx").
@@ -199,7 +199,6 @@ export function revisarFilas(
     // Las operaciones se comparan sin importar mayúsculas ni tildes
     const opNormal = new Map(operacionesValidas.map((o) => [normalizarNombre(o), o]))
     const vistas = new Map<string, number>()
-    const hoy = hoyColombiaISO()
 
     return filas.map((f): FilaRevisada => {
         const err = (motivo: string): FilaRevisada => ({ ...f, estado: 'error', operacionFinal: null, motivo })
@@ -217,7 +216,7 @@ export function revisarFilas(
             if (f.salario !== null && Number(actual.salario ?? 0) !== f.salario) {
                 cambios.push(`salario: ${actual.salario ?? '—'} → ${f.salario}`)
             }
-            if (f.fechaIngreso && f.fechaIngreso <= hoy && f.fechaIngreso !== (actual.fecha_ingreso ?? '').slice(0, 10)) {
+            if (f.fechaIngreso && f.fechaIngreso !== (actual.fecha_ingreso ?? '').slice(0, 10)) {
                 cambios.push(`ingreso: ${actual.fecha_ingreso?.slice(0, 10) ?? '—'} → ${f.fechaIngreso}`)
             }
             if (f.birthdate && !actual.birthdate) cambios.push(`nacimiento: — → ${f.birthdate}`)
@@ -233,7 +232,6 @@ export function revisarFilas(
 
         if (!f.cargo) return err('Falta el cargo.')
         if (!f.fechaIngreso) return err('Falta la fecha de ingreso o no es una fecha válida.')
-        if (f.fechaIngreso > hoy) return err('La fecha de ingreso es futura.')
 
         let operacionFinal: string | null = null
         if (f.operacion) {

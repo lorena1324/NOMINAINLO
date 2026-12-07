@@ -68,9 +68,6 @@ export async function crearEmpleado(formData: FormData): Promise<ResultadoEmplea
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaIngreso)) {
         return { success: false, error: 'La fecha de ingreso es obligatoria.' }
     }
-    if (fechaIngreso > hoyColombiaISO()) {
-        return { success: false, error: 'La fecha de ingreso no puede ser futura.' }
-    }
 
     const errorCedula = validarFormatoCedula(cedula)
     if (errorCedula) return { success: false, error: errorCedula }
@@ -151,8 +148,8 @@ export async function editarEmpleado(formData: FormData): Promise<ResultadoEmple
     if (!cedula || !nombre || !cargo || !status) {
         return { success: false, error: 'Nombre, cargo y estado son obligatorios.' }
     }
-    if (fechaIngreso && (!/^\d{4}-\d{2}-\d{2}$/.test(fechaIngreso) || fechaIngreso > hoyColombiaISO())) {
-        return { success: false, error: 'La fecha de ingreso no es válida (no puede ser futura).' }
+    if (fechaIngreso && !/^\d{4}-\d{2}-\d{2}$/.test(fechaIngreso)) {
+        return { success: false, error: 'La fecha de ingreso no es válida.' }
     }
 
     const { data: empleado } = await supabase

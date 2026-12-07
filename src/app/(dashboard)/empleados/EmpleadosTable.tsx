@@ -351,7 +351,6 @@ export function EmpleadosTable({
                                     id="edit-ingreso"
                                     type="date"
                                     value={editIngreso}
-                                    max={hoyColombiaISO()}
                                     onChange={e => setEditIngreso(e.target.value)}
                                 />
                                 <p className="text-xs text-slate-500">Desde este día se cuenta la asistencia del colaborador.</p>

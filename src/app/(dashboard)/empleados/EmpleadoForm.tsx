@@ -216,7 +216,6 @@ export function EmpleadoForm({
                             name="fecha_ingreso"
                             type="date"
                             defaultValue={hoyISO}
-                            max={hoyISO}
                             required
                         />
                         <p className="text-xs text-slate-500">Desde este día se cuenta su asistencia.</p>
