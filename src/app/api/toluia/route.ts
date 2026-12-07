@@ -29,9 +29,19 @@ type MensajeChat = { role: 'user' | 'assistant'; content: string }
 export async function POST(request: NextRequest) {
     const profile = await getUserProfile()
     if (!profile) return NextResponse.json({ error: 'No autorizado.' }, { status: 403 })
-    if (!process.env.ANTHROPIC_API_KEY) {
+    // Limpia espacios, saltos de línea y comillas que se cuelan al pegar la clave en Netlify
+    const apiKey = (process.env.ANTHROPIC_API_KEY ?? '').trim().replace(/^["']+|["']+$/g, '').trim()
+    if (!apiKey) {
         return NextResponse.json(
             { error: 'TOLUIA no está configurado: falta la variable ANTHROPIC_API_KEY en Netlify.' },
+            { status: 500 },
+        )
+    }
+    if (!apiKey.startsWith('sk-ant-')) {
+        return NextResponse.json(
+            {
+                error: `La variable ANTHROPIC_API_KEY de Netlify no es una clave de Anthropic: empieza por "${apiKey.slice(0, 4)}…" y debe empezar por "sk-ant-". Copia la clave completa desde console.anthropic.com → API Keys.`,
+            },
             { status: 500 },
         )
     }
@@ -64,7 +74,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'No se pudieron cargar los datos de la quincena.' }, { status: 500 })
     }
 
-    const client = new Anthropic()
+    const client = new Anthropic({ apiKey })
     const encoder = new TextEncoder()
 
     const sistema: Anthropic.Beta.BetaTextBlockParam[] = [
@@ -76,7 +86,7 @@ ${contexto.texto}`, cache_control: { type: 'ephemeral' } },
     /** Explica en palabras simples por qué falló la API de Claude. */
     const explicarError = (err: unknown): string => {
         if (err instanceof Anthropic.AuthenticationError) {
-            return 'La clave ANTHROPIC_API_KEY no es válida. Revísala en Netlify (debe empezar por sk-ant-) y vuelve a desplegar.'
+            return `Anthropic rechazó la clave (termina en …${apiKey.slice(-4)}): fue borrada, desactivada o está incompleta. Crea una nueva en console.anthropic.com → API Keys, pégala en Netlify y vuelve a desplegar.`
         }
         if (err instanceof Anthropic.PermissionDeniedError) {
             return 'La clave no tiene permiso para usar este modelo. Revisa la cuenta en console.anthropic.com.'
