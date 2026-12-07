@@ -453,9 +453,11 @@ export async function corregirJornadaInconsistente(
     if (duracionMin > 24 * 60) {
         return { data: null, error: 'La jornada no puede durar más de 24 horas. Revisa la hora de salida.' }
     }
-    if (horaSalidaReal.getTime() > Date.now() + 60000) {
-        return { data: null, error: 'La hora de salida no puede estar en el futuro.' }
-    }
+    // Se permite una salida posterior a la hora actual (ajustar hasta qué hora va el
+    // turno, con o sin extra). La pantalla pide confirmarla, queda en la trazabilidad
+    // y el tope de 24 horas desde la entrada la limita.
+    const salidaFutura = horaSalidaReal.getTime() > Date.now() + 60000
+
     const snapshot = await calcularSnapshot(entrada, horaSalidaReal, config.minutos_almuerzo)
 
     const jornadaActualizada = await liquidarJornada(supabase, {
@@ -486,7 +488,8 @@ export async function corregirJornadaInconsistente(
             leida: true,
             mensaje:
                 `${PREFIJO_CORRECCION} por ${traza.autor} el ${fechaColombiaISO(ahora)} ${horaColombia24(ahora)}. ` +
-                `Salida real registrada: ${fechaColombiaISO(horaSalidaReal)} ${horaColombia24(horaSalidaReal)}. ` +
+                `Salida real registrada: ${fechaColombiaISO(horaSalidaReal)} ${horaColombia24(horaSalidaReal)}` +
+                `${salidaFutura ? ' (posterior a la hora de la corrección)' : ''}. ` +
                 `Motivo: ${traza.motivo}`,
         })
     }

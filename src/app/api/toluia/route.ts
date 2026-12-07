@@ -67,23 +67,57 @@ export async function POST(request: NextRequest) {
     const client = new Anthropic()
     const encoder = new TextEncoder()
 
+    const sistema: Anthropic.Beta.BetaTextBlockParam[] = [
+        { type: 'text', text: INSTRUCCIONES, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: `DATOS DE LA QUINCENA
+${contexto.texto}`, cache_control: { type: 'ephemeral' } },
+    ]
+
+    /** Explica en palabras simples por qué falló la API de Claude. */
+    const explicarError = (err: unknown): string => {
+        if (err instanceof Anthropic.AuthenticationError) {
+            return 'La clave ANTHROPIC_API_KEY no es válida. Revísala en Netlify (debe empezar por sk-ant-) y vuelve a desplegar.'
+        }
+        if (err instanceof Anthropic.PermissionDeniedError) {
+            return 'La clave no tiene permiso para usar este modelo. Revisa la cuenta en console.anthropic.com.'
+        }
+        if (err instanceof Anthropic.RateLimitError) return 'TOLUIA está ocupado. Intenta en un minuto.'
+        if (err instanceof Anthropic.APIError) {
+            const detalle = (err.message ?? '').toLowerCase()
+            if (detalle.includes('credit') || detalle.includes('balance') || detalle.includes('billing')) {
+                return 'La cuenta de Claude no tiene saldo. Agrega créditos en console.anthropic.com → Billing.'
+            }
+            if ((err.status ?? 0) >= 500 || err.status === 529) {
+                return 'El servicio de Claude está con problemas en este momento. Intenta en unos minutos.'
+            }
+            return `TOLUIA no pudo responder (código ${err.status ?? '—'}): ${(err.message ?? '').slice(0, 300)}`
+        }
+        if (err instanceof Anthropic.APIConnectionError) {
+            return 'No hubo conexión con el servicio de Claude. Intenta de nuevo.'
+        }
+        return 'TOLUIA no pudo responder. Intenta de nuevo.'
+    }
+
     const salida = new ReadableStream<Uint8Array>({
         async start(controller) {
-            try {
+            let escribioTexto = false
+
+            // conRespaldo: usa el respaldo automático de modelos ante rechazos. Si la
+            // cuenta no lo tiene habilitado (error 400), se reintenta sin él.
+            const responder = async (conRespaldo: boolean) => {
                 const stream = client.beta.messages.stream({
                     model: MODELO,
                     max_tokens: 8000,
                     output_config: { effort: 'low' },
-                    betas: ['server-side-fallback-2026-07-01'],
-                    fallbacks: 'default',
-                    system: [
-                        { type: 'text', text: INSTRUCCIONES, cache_control: { type: 'ephemeral' } },
-                        { type: 'text', text: `DATOS DE LA QUINCENA\n${contexto.texto}`, cache_control: { type: 'ephemeral' } },
-                    ],
+                    ...(conRespaldo
+                        ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
+                        : {}),
+                    system: sistema,
                     messages: mensajes,
                 })
                 for await (const evento of stream) {
                     if (evento.type === 'content_block_delta' && evento.delta.type === 'text_delta') {
+                        escribioTexto = true
                         controller.enqueue(encoder.encode(evento.delta.text))
                     }
                 }
@@ -93,13 +127,25 @@ export async function POST(request: NextRequest) {
                 } else if (final.stop_reason === 'max_tokens') {
                     controller.enqueue(encoder.encode('\n\n(La respuesta quedó incompleta: pide un resumen más corto.)'))
                 }
+            }
+
+            try {
+                try {
+                    await responder(true)
+                } catch (err) {
+                    if (!escribioTexto && err instanceof Anthropic.BadRequestError) {
+                        console.warn('[toluia] reintento sin respaldo:', err.message)
+                        await responder(false)
+                    } else {
+                        throw err
+                    }
+                }
             } catch (err) {
-                let mensaje = 'TOLUIA no pudo responder. Intenta de nuevo.'
-                if (err instanceof Anthropic.AuthenticationError) mensaje = 'La clave de TOLUIA (ANTHROPIC_API_KEY) no es válida.'
-                else if (err instanceof Anthropic.RateLimitError) mensaje = 'TOLUIA está ocupado. Intenta en un minuto.'
-                else if (err instanceof Anthropic.APIError) console.error('[toluia] API', err.status, err.message)
+                if (err instanceof Anthropic.APIError) console.error('[toluia] API', err.status, err.message)
                 else console.error('[toluia]', err)
-                controller.enqueue(encoder.encode(`\n\n⚠️ ${mensaje}`))
+                controller.enqueue(encoder.encode(`
+
+⚠️ ${explicarError(err)}`))
             } finally {
                 controller.close()
             }

@@ -53,8 +53,25 @@ export function CorregirJornada({
         // Hora de Bogotá → instante real
         let salida = new Date(`${fecha}T${hora}:00-05:00`)
         // Si no cambiaron el día y la hora es menor a la de entrada, el turno cruzó la medianoche
-        if (fecha === fechaEntrada && salida.getTime() <= new Date(entrada).getTime()) {
+        const entradaMs = new Date(entrada).getTime()
+        let pasoAlDiaSiguiente = false
+        if (fecha === fechaEntrada && salida.getTime() <= entradaMs) {
             salida = new Date(salida.getTime() + 24 * 60 * 60 * 1000)
+            pasoAlDiaSiguiente = true
+        }
+
+        // Una salida futura o que pasa al día siguiente se confirma: puede ser a. m. por p. m.
+        const esFutura = salida.getTime() > Date.now() + 60000
+        if (esFutura || (pasoAlDiaSiguiente && salida.getTime() - entradaMs > 15 * 60 * 60 * 1000)) {
+            const horas = ((salida.getTime() - entradaMs) / 3600000).toFixed(1)
+            const ok = confirm(
+                `Salida: ${fechaColombiaISO(salida).split('-').reverse().join('/')} a las ${horaColombia24(salida)} ` +
+                `(${horas} horas desde la entrada).\n\n` +
+                (pasoAlDiaSiguiente ? '• La hora es igual o anterior a la de entrada, por eso se toma el día siguiente. Revisa a. m. / p. m.\n' : '') +
+                (esFutura ? '• Esa hora todavía no ha llegado. El turno se cierra ya con esa salida y el colaborador no debe marcarla.\n' : '') +
+                '\n¿Registrar esta salida?',
+            )
+            if (!ok) return
         }
 
         setGuardando(true)
