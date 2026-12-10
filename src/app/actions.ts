@@ -25,6 +25,26 @@ import { getUserProfile } from '@/lib/auth'
  * Es la operación donde se marca; el colaborador no la elige ni la puede cambiar.
  * null si la tablet no tiene sesión o la cuenta no tiene operación (administrador).
  */
+/**
+ * Operaciones que comparten tablet: quien marca en una tablet de un grupo elige
+ * en cuál de esas operaciones registra (p. ej. la tablet de la B9 sirve para el
+ * personal administrativo y el operativo). Fuera de estos grupos no se elige.
+ */
+const GRUPOS_OPERACION_TABLET: string[][] = [
+    ['ADMINISTRATIVOS B9', 'OPERACION B9'],
+]
+
+function normalizarOp(op: string): string {
+    return op.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase()
+}
+
+/** Operaciones en las que se puede marcar desde una tablet de la operación dada. */
+function operacionesDeLaTablet(operacionTablet: string): string[] {
+    const clave = normalizarOp(operacionTablet)
+    const grupo = GRUPOS_OPERACION_TABLET.find((g) => g.some((o) => normalizarOp(o) === clave))
+    return grupo ? [...grupo] : [operacionTablet]
+}
+
 async function operacionDelDispositivo(): Promise<string | null> {
     try {
         const perfil = await getUserProfile()
@@ -63,15 +83,24 @@ export async function validarCedula(cedula: string) {
     }
     // Se marca en la operación de la tablet; si la tablet no tiene una, en la de la ficha.
     const operacionTablet = await operacionDelDispositivo()
+    const operacionFicha = (usuario.operacion as string | null) ?? null
+    // Tablet compartida (p. ej. B9): puede elegir; por defecto, la de su ficha si es del grupo.
+    const operacionesPermitidas = operacionTablet ? operacionesDeLaTablet(operacionTablet) : []
+    const fichaEnGrupo = operacionesPermitidas.find(
+        (o) => operacionFicha && normalizarOp(o) === normalizarOp(operacionFicha),
+    )
+    const operacionSugerida = operacionesPermitidas.length > 1 && fichaEnGrupo ? fichaEnGrupo : operacionTablet
     return {
         success: true,
         data: {
             id: usuario.id as string,
             nombre: usuario.nombre as string,
             status: usuario.status as string,
-            operacion: operacionTablet ?? ((usuario.operacion as string | null) ?? null),
+            operacion: operacionSugerida ?? operacionFicha,
+            /** Operaciones entre las que puede elegir en esta tablet (más de una solo en tablets compartidas). */
+            operacionesPermitidas,
             /** Operación de la ficha del colaborador (puede estar vacía si se importó sin operación). */
-            operacionFicha: (usuario.operacion as string | null) ?? null,
+            operacionFicha,
             // ¿Ya autorizó el tratamiento de sus datos personales y biométricos?
             autorizoDatos: !!usuario.autorizacion_datos_en,
             // ¿El sistema está guardando fotos? (si no, la foto se descarta como antes)
@@ -176,9 +205,13 @@ export async function registrarAsistenciaAPI(input: RegistrarAsistenciaInput): P
             return { success: false, error: validacion.error ?? 'Cédula no válida.', definitivo: true }
         }
         const usuario = validacion.data
-        // La operación la pone la cuenta de la tablet (validarCedula ya la resolvió);
-        // lo que envíe la pantalla se ignora. El colaborador no la elige.
-        const operacion = usuario.operacion
+        // La operación la pone la cuenta de la tablet (validarCedula ya la resolvió).
+        // Solo en tablets compartidas (p. ej. B9) se acepta la que eligió en pantalla,
+        // y únicamente si es una de las operaciones de esa tablet.
+        const elegida = usuario.operacionesPermitidas.find(
+            (o) => input.operacion && normalizarOp(o) === normalizarOp(input.operacion),
+        )
+        const operacion = usuario.operacionesPermitidas.length > 1 && elegida ? elegida : usuario.operacion
         if (!operacion) {
             return {
                 success: false,

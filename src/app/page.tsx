@@ -49,6 +49,8 @@ export default function KioskoPage() {
   const [operacion, setOperacion] = useState('')
   // true = hay operación para marcar (la de la cuenta de la tablet); no se puede cambiar
   const [operacionAsignada, setOperacionAsignada] = useState(false)
+  // Tablets compartidas (p. ej. B9): operaciones entre las que se puede elegir
+  const [operacionesTablet, setOperacionesTablet] = useState<string[]>([])
   const [estadoTurno, setEstadoTurno] = useState<EstadoTurno>('sin_turno')
   const [infoTurno, setInfoTurno] = useState<string | null>(null)
   const [tieneInconsistentes, setTieneInconsistentes] = useState(false)
@@ -121,6 +123,7 @@ export default function KioskoPage() {
     setNombre('')
     setOperacion('')
     setOperacionAsignada(false)
+    setOperacionesTablet([])
     setEstadoTurno('sin_turno')
     setInfoTurno(null)
     setTieneInconsistentes(false)
@@ -148,6 +151,7 @@ export default function KioskoPage() {
         // La operación viene de la cuenta de la tablet y no se puede cambiar aquí.
         setOperacion(res.data.operacion ?? '')
         setOperacionAsignada(!!res.data.operacion)
+        setOperacionesTablet(res.data.operacionesPermitidas ?? [])
         // Solo se pide autorización si el sistema guarda fotos y aún no la ha dado
         setPedirAutorizacion(res.data.fotosActivas && !res.data.autorizoDatos)
         setAutoriza(false)
@@ -438,7 +442,23 @@ export default function KioskoPage() {
             {!sinConexion && (
               <div className="space-y-2">
                 <Label htmlFor="operacion">Operación</Label>
-                {operacionAsignada ? (
+                {operacionAsignada && operacionesTablet.length > 1 ? (
+                  <>
+                    <select
+                      id="operacion"
+                      value={operacion}
+                      onChange={(e) => setOperacion(e.target.value)}
+                      className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-medium"
+                    >
+                      {operacionesTablet.map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-slate-500">
+                      Elige si marcas como administrativo u operación.
+                    </p>
+                  </>
+                ) : operacionAsignada ? (
                   <>
                     <Input id="operacion" value={operacion} readOnly disabled className="bg-slate-50 font-medium" />
                     <p className="text-xs text-slate-500">
