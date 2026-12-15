@@ -94,7 +94,8 @@ function numero(v: string | number | null | undefined): number | null {
 
 /** Fecha de Excel (número de serie o texto) → AAAA-MM-DD. */
 function fechaISO(v: string | number | null): string | null {
-    if (typeof v === 'number' && v > 20000) {
+    // Números de serie entre 2000 y 2100 (una cédula en la columna de fecha no pasa)
+    if (typeof v === 'number' && v > 36500 && v < 73000) {
         const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000)
         return d.toISOString().slice(0, 10)
     }
@@ -132,7 +133,10 @@ function detectarColumnas(celdas: Map<number, Celda>): Columnas | null {
         const k = normalizarTitulo(celda.valor)
         if (k && !t.has(k)) t.set(k, c)
     }
+    // Solo es matriz si tiene CEDULA, NOMBRE y la columna de horas o los códigos de extras
+    // (así se ignoran hojas como VACACIONES, DESTAJO o RUTA que también tienen cédula).
     if (!t.has('CEDULA') || !t.has('NOMBRE')) return null
+    if (!t.has('HORAS TOTALES') && !CODIGOS.some((c) => t.has(c))) return null
     const buscar = (...nombres: string[]) => {
         for (const n of nombres) if (t.has(n)) return t.get(n)!
         return 0
@@ -155,6 +159,68 @@ function detectarColumnas(celdas: Map<number, Celda>): Columnas | null {
         else if (!c[k]) (c[k] as number) = COLUMNAS_ESTANDAR[k] as number
     }
     return c
+}
+
+interface FlujoZip {
+    on(evento: 'data', fn: (trozo: Uint8Array) => void): FlujoZip
+    on(evento: 'end', fn: () => void): FlujoZip
+    on(evento: 'error', fn: (err: Error) => void): FlujoZip
+    pause(): FlujoZip
+    resume(): FlujoZip
+}
+
+/**
+ * Recorre las filas de una hoja leyendo el XML por partes (hay matrices con más de
+ * un millón de filas vacías o dañadas que no caben en memoria de una sola vez).
+ * `alLeer` devuelve false para dejar de leer la hoja.
+ */
+function recorrerHoja(
+    archivo: JSZip.JSZipObject,
+    compartidas: string[],
+    alLeer: (fila: { numero: number; celdas: Map<number, Celda> }) => boolean,
+): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const decoder = new TextDecoder('utf-8')
+        let pendiente = ''
+        let terminado = false
+        const procesar = (texto: string) => {
+            for (const fila of filasDeHoja(texto, compartidas)) {
+                if (!alLeer(fila)) return false
+            }
+            return true
+        }
+        const terminar = () => {
+            if (terminado) return
+            terminado = true
+            resolve()
+        }
+        // internalStream existe en JSZip 3 aunque sus tipos no lo declaran
+        const flujo = (archivo as unknown as { internalStream(tipo: 'uint8array'): FlujoZip }).internalStream('uint8array')
+        flujo
+            .on('data', (trozo: Uint8Array) => {
+                if (terminado) return
+                pendiente += decoder.decode(trozo, { stream: true })
+                const corte = pendiente.lastIndexOf('</row>')
+                if (corte < 0) return
+                const completo = pendiente.slice(0, corte + 6)
+                pendiente = pendiente.slice(corte + 6)
+                if (!procesar(completo)) {
+                    flujo.pause()
+                    terminar()
+                }
+            })
+            .on('end', () => {
+                if (!terminado) procesar(pendiente + decoder.decode())
+                terminar()
+            })
+            .on('error', (err: Error) => {
+                if (!terminado) {
+                    terminado = true
+                    reject(err)
+                }
+            })
+            .resume()
+    })
 }
 
 function ddmm(iso: string) {
@@ -196,25 +262,33 @@ export async function leerMatriz(datos: ArrayBuffer | Uint8Array): Promise<Lectu
         const rid = /\br:id="([^"]+)"/.exec(m[1])?.[1] ?? /\bid="([^"]+)"/.exec(m[1])?.[1]
         const ruta = rid ? destinos.get(rid) : undefined
         if (!ruta) continue
-        const xml = await leer(ruta)
-        if (!xml) continue
+        const archivoHoja = zip.file(ruta)
+        if (!archivoHoja) continue
 
         let cols: Columnas | null = null
         let usadas = 0
-        for (const { numero: n, celdas } of filasDeHoja(xml, compartidas)) {
+        let leidas = 0
+        let vaciasSeguidas = 0
+        await recorrerHoja(archivoHoja, compartidas, ({ numero: n, celdas }) => {
+            leidas++
             if (!cols) {
                 cols = detectarColumnas(celdas)
-                continue
+                // Si en las primeras 30 filas no está la fila de títulos, la hoja no es una matriz
+                return !!cols || leidas < 30
             }
             const val = (c: number) => celdas.get(c)?.valor ?? null
             const digitos = String(val(cols.cedula) ?? '').replace(/\D/g, '')
-            if (!digitos) continue
+            if (!digitos) {
+                // Muchas filas seguidas sin cédula: se acabó la matriz (el resto es formato vacío)
+                return ++vaciasSeguidas < 3000
+            }
+            vaciasSeguidas = 0
             const fecha = fechaISO(val(cols.fecha))
             const nombre = String(val(cols.nombre) ?? '').replace(/\s+/g, ' ').trim()
             const donde = `${nombreHoja} fila ${n}`
             if (!fecha) {
                 avisos.push(`${donde}: ${nombre || digitos} sin fecha válida (no se tuvo en cuenta).`)
-                continue
+                return true
             }
 
             const operacion = normalizarOperacion(val(cols.operacion) as string | null)
@@ -255,9 +329,11 @@ export async function leerMatriz(datos: ArrayBuffer | Uint8Array): Promise<Lectu
                 horas,
                 extras,
                 novedad: String(val(cols.novedad) ?? '').trim(),
+                hojaOrigen: nombreHoja,
             })
             usadas++
-        }
+            return true
+        })
         if (usadas > 0) hojas.push(nombreHoja)
     }
 
@@ -265,4 +341,52 @@ export async function leerMatriz(datos: ArrayBuffer | Uint8Array): Promise<Lectu
         throw new Error('No se encontraron filas de colaboradores. Revisa que la matriz tenga la fila de títulos (CEDULA, NOMBRE, HORAS TOTALES…).')
     }
     return { filas, hojas, avisos, recalculadas }
+}
+
+/**
+ * Lee varias matrices (p. ej. el archivo de la 1Q y el de la 2Q) y las une.
+ * Si dos hojas traen el mismo colaborador el mismo día (una hoja revisada y la
+ * original), se usa la última leída y se avisa.
+ */
+export async function leerMatrices(archivos: { nombre: string; datos: ArrayBuffer | Uint8Array }[]): Promise<LecturaMatriz> {
+    type Origen = { hoja: string; filas: FilaMatriz[]; avisos: string[]; recalculadas: string[] }
+    const origenes: Origen[] = []
+    for (const a of archivos) {
+        let l: LecturaMatriz
+        try {
+            l = await leerMatriz(a.datos)
+        } catch (err) {
+            throw new Error(`${a.nombre}: ${err instanceof Error ? err.message : 'no se pudo leer.'}`)
+        }
+        const prefijo = archivos.length > 1 ? `${a.nombre} › ` : ''
+        for (const h of l.hojas) {
+            const deLaHoja = (t: string) => t.startsWith(`${h} fila `)
+            origenes.push({
+                hoja: `${prefijo}${h}`,
+                filas: l.filas.filter((f) => f.hojaOrigen === h),
+                avisos: l.avisos.filter(deLaHoja).map((t) => prefijo + t),
+                recalculadas: l.recalculadas.filter(deLaHoja).map((t) => prefijo + t),
+            })
+        }
+    }
+
+    // Hojas que se pisan (mismo colaborador y día, p. ej. la matriz y su revisión): manda la última
+    const usadas: Origen[] = []
+    const descartes: string[] = []
+    for (let i = origenes.length - 1; i >= 0; i--) {
+        const o = origenes[i]
+        const claves = new Set(o.filas.map((f) => `${f.fecha}|${f.cedula}`))
+        const pisada = usadas.find((u) => u.filas.some((f) => claves.has(`${f.fecha}|${f.cedula}`)))
+        if (pisada) {
+            descartes.unshift(`La hoja "${o.hoja}" repite días de la hoja "${pisada.hoja}": se usó solo "${pisada.hoja}".`)
+            continue
+        }
+        usadas.unshift(o)
+    }
+    return {
+        filas: usadas.flatMap((o) => o.filas),
+        hojas: usadas.map((o) => o.hoja),
+        avisos: [...descartes, ...usadas.flatMap((o) => o.avisos)],
+        recalculadas: usadas.flatMap((o) => o.recalculadas),
+    }
 }

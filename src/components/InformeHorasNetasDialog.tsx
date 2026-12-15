@@ -82,16 +82,18 @@ export function InformeHorasNetasDialog({ operaciones = [] }: { operaciones?: st
         }
     }
 
-    async function generarDesdeMatriz(archivo: File) {
+    async function generarDesdeMatriz(archivos: File[]) {
         setProcesando(true)
         setResultado(null)
         try {
             // Se cargan solo al usarlos: no pesan en el resto del panel
-            const [{ leerMatriz }, { generarInformeHorasNetas }] = await Promise.all([
+            const [{ leerMatrices }, { generarInformeHorasNetas }] = await Promise.all([
                 import('@/lib/horasNetas/matriz'),
                 import('@/lib/horasNetas/informe'),
             ])
-            const lectura = await leerMatriz(await archivo.arrayBuffer())
+            const lectura = await leerMatrices(
+                await Promise.all(archivos.map(async (a) => ({ nombre: a.name, datos: await a.arrayBuffer() }))),
+            )
             const informe = await generarInformeHorasNetas(lectura.filas)
             descargar(informe.buffer, informe.nombreArchivo)
             setResultado({
@@ -172,17 +174,19 @@ export function InformeHorasNetasDialog({ operaciones = [] }: { operaciones?: st
                 <section className="space-y-3 rounded-lg border p-3">
                     <h3 className="text-sm font-semibold">2. Generar informe desde la matriz</h3>
                     <p className="text-xs text-slate-500">
-                        Adjunta la matriz en Excel (.xlsx), con una o con las dos quincenas en hojas aparte.
-                        El archivo se procesa en este equipo; no se sube al sistema.
+                        Adjunta la matriz en Excel (.xlsx): un archivo con las dos quincenas, o el de la 1Q y el
+                        de la 2Q juntos. Si un archivo trae la matriz y una hoja revisada (p. ej. «RV …») con los
+                        mismos días, se usa la última hoja. Se procesa en este equipo; no se sube al sistema.
                     </p>
                     <input
                         ref={archivoRef}
                         type="file"
+                        multiple
                         accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                         className="hidden"
                         onChange={(e) => {
-                            const f = e.target.files?.[0]
-                            if (f) generarDesdeMatriz(f)
+                            const lista = Array.from(e.target.files ?? [])
+                            if (lista.length > 0) generarDesdeMatriz(lista)
                         }}
                     />
                     <Button
@@ -192,7 +196,7 @@ export function InformeHorasNetasDialog({ operaciones = [] }: { operaciones?: st
                         className="w-full gap-2"
                     >
                         {procesando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                        {procesando ? 'Leyendo la matriz…' : 'Adjuntar matriz y descargar informe'}
+                        {procesando ? 'Leyendo la matriz…' : 'Adjuntar matriz (una o varias) y descargar informe'}
                     </Button>
 
                     {resultado && (

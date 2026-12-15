@@ -23,6 +23,8 @@ export interface FilaMatriz {
     horas: number
     extras: ExtrasRecargos
     novedad: string
+    /** Hoja de la matriz de donde salió la fila (solo al leer matrices). */
+    hojaOrigen?: string
 }
 
 const MESES = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE']
