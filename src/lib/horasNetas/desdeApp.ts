@@ -1,6 +1,6 @@
 import { toColombiaTime } from '@/lib/calculoHoras'
 import { construirMallaAsistencia } from '@/lib/asistenciaDatos'
-import { normalizarOperacion, novedadDescuenta, type FilaMatriz } from './informe'
+import { normalizarOperacion, novedadDescuenta, SIN_OPERACION, type FilaMatriz } from './informe'
 
 // ════════════════════════════════════════════════════════════════════
 // Filas de matriz a partir de las marcaciones de la app.
@@ -66,5 +66,9 @@ export async function filasMatrizDesdeApp(
             novedad,
         })
     }
-    return filas.filter((f) => f.cedula > 0)
+    // Colaboradores sin operación en su ficha (importados que aún no marcan) solo
+    // aparecen si tienen horas o novedades: si no, no aportan nada al informe.
+    return filas.filter(
+        (f) => f.cedula > 0 && !(f.operacion === SIN_OPERACION && f.horas === 0 && !f.novedad),
+    )
 }
