@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { getOperacionesActivas } from './operaciones-actions'
 import { Filter, RotateCcw, Check, X, ChevronDown, Download } from 'lucide-react'
 import { ExportPlanosDialog } from '@/components/ExportPlanosDialog'
+import { InformeHorasNetasDialog } from '@/components/InformeHorasNetasDialog'
 
 type TipoPeriodo = 'quincenal' | 'semanal' | 'mensual' | 'personalizado'
 
@@ -23,7 +24,7 @@ function defaultRange(tipo: TipoPeriodo, mes: number, anio: number): { start: st
     }
 }
 
-export function AdminFilters({ operacionFija }: { rol: string; operacionFija: string | null }) {
+export function AdminFilters({ rol, operacionFija }: { rol: string; operacionFija: string | null }) {
     // Con operación fija (coordinador o visualizador) no se puede elegir otra
     const puedeElegirOperacion = !operacionFija
     const router = useRouter()
@@ -293,6 +294,7 @@ export function AdminFilters({ operacionFija }: { rol: string; operacionFija: st
                         <span className="hidden sm:inline">Inconsistencias</span>
                     </Button>
                     <ExportPlanosDialog />
+                    {rol === 'admin' && <InformeHorasNetasDialog operaciones={operacionesSeleccionadas} />}
                 </div>
             </div>
 
