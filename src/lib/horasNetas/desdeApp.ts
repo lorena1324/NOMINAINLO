@@ -29,8 +29,47 @@ export async function filasMatrizDesdeApp(
         operaciones: opciones.operaciones,
     })
 
+    // ─── Operación de los días sin marcación ───────────────────────
+    // Quien timbra siempre queda con la operación de la tablet (cada equipo y usuario
+    // está asignado a una operación). Para los días sin marcación (novedad, descanso,
+    // ausencia) se usa: la operación de su ficha; si no tiene, la operación donde más
+    // timbró en el periodo; y si no timbró en el periodo, la de su última marcación.
+    const conteoOps = new Map<string, Map<string, number>>()
+    for (const f of malla.filas) {
+        if (!f.jornada?.operacion) continue
+        const m = conteoOps.get(f.colaborador.id) ?? new Map<string, number>()
+        m.set(f.jornada.operacion, (m.get(f.jornada.operacion) ?? 0) + 1)
+        conteoOps.set(f.colaborador.id, m)
+    }
+    const opPrincipal = new Map<string, string>()
+    for (const [id, m] of conteoOps) opPrincipal.set(id, [...m.entries()].sort((a, b) => b[1] - a[1])[0][0])
+
+    const sinOperacion = [
+        ...new Set(
+            malla.filas
+                .filter((f) => !f.jornada && !f.colaborador.operacion && !opPrincipal.has(f.colaborador.id))
+                .map((f) => f.colaborador.id),
+        ),
+    ]
+    for (let i = 0; i < sinOperacion.length; i += 200) {
+        const { data } = await supabase
+            .from('jornadas')
+            .select('empleado_id, operacion, entrada')
+            .in('empleado_id', sinOperacion.slice(i, i + 200))
+            .order('entrada', { ascending: false })
+        for (const j of (data ?? []) as { empleado_id: string; operacion: string | null }[]) {
+            if (j.operacion && !opPrincipal.has(j.empleado_id)) opPrincipal.set(j.empleado_id, j.operacion)
+        }
+    }
+
+    const operacionDelDia = (f: (typeof malla.filas)[number]): string | null =>
+        f.jornada?.operacion || f.colaborador.operacion || opPrincipal.get(f.colaborador.id) || null
+
     const filas: FilaMatriz[] = []
     for (const f of malla.filas) {
+        const operacionDia = operacionDelDia(f)
+        // Nunca timbró y su ficha no tiene operación: no hace parte del informe
+        if (!operacionDia) continue
         const j = f.jornada
         const liquidada = !!j && (j.estado === 'CERRADO' || j.estado === 'CERRADO_MANUAL') && !!j.salida
 
@@ -50,7 +89,7 @@ export async function filasMatrizDesdeApp(
             fecha: f.fecha,
             cedula: Number(String(f.colaborador.id).replace(/\D/g, '')) || 0,
             nombre: f.colaborador.nombre,
-            operacion: normalizarOperacion(f.operacion),
+            operacion: normalizarOperacion(operacionDia),
             horas,
             extras: liquidada
                 ? [
@@ -66,9 +105,5 @@ export async function filasMatrizDesdeApp(
             novedad,
         })
     }
-    // Colaboradores sin operación en su ficha (importados que aún no marcan) solo
-    // aparecen si tienen horas o novedades: si no, no aportan nada al informe.
-    return filas.filter(
-        (f) => f.cedula > 0 && !(f.operacion === SIN_OPERACION && f.horas === 0 && !f.novedad),
-    )
+    return filas.filter((f) => f.cedula > 0 && f.operacion !== SIN_OPERACION)
 }
