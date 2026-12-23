@@ -204,8 +204,32 @@ export async function construirMallaAsistencia(
         })
     }
 
-    const enAlcance = (c: ColaboradorFila) =>
-        operaciones.length === 0 || (!!c.operacion && operaciones.includes(c.operacion))
+    // ─── Operación de cada colaborador ──────────────────────────
+    // Cada tablet y usuario está asignado a una operación: quien timbró nunca queda
+    // "sin operación". Si la ficha no tiene operación (p. ej. importado del Excel), se
+    // usa la de su última marcación (en el rango o, si no, la más reciente que tenga).
+    const ultimaOperacion = new Map<string, string>()
+    for (const j of jornadas) if (j.operacion) ultimaOperacion.set(j.empleado_id, j.operacion)
+    const sinOperacion = Array.from(todos.values())
+        .filter((c) => !c.operacion && !ultimaOperacion.has(c.id))
+        .map((c) => c.id)
+    for (let i = 0; i < sinOperacion.length; i += 50) {
+        const { data } = await supabase
+            .from('jornadas')
+            .select('empleado_id, operacion, entrada')
+            .in('empleado_id', sinOperacion.slice(i, i + 50))
+            .order('entrada', { ascending: false })
+        for (const j of (data ?? []) as { empleado_id: string; operacion: string | null }[]) {
+            if (j.operacion && !ultimaOperacion.has(j.empleado_id)) ultimaOperacion.set(j.empleado_id, j.operacion)
+        }
+    }
+    /** Operación del colaborador para los días sin marcación. */
+    const operacionBase = (c: ColaboradorFila): string | null => c.operacion || ultimaOperacion.get(c.id) || null
+
+    const enAlcance = (c: ColaboradorFila) => {
+        const op = operacionBase(c)
+        return operaciones.length === 0 || (!!op && operaciones.includes(op))
+    }
 
     // ─── Novedades del rango ────────────────────────────────────
     const novedades = await traerTodo<NovedadBasica>(() => {
@@ -279,6 +303,7 @@ export async function construirMallaAsistencia(
         const desde = colaborador.fecha_ingreso
             ?? (creado && primera ? (creado < primera ? creado : primera) : creado)
 
+        const opBase = operacionBase(colaborador)
         for (const fecha of dias) {
             const clave = `${colaborador.id}::${fecha}`
             if (diasConJornada.has(clave)) continue
@@ -288,6 +313,8 @@ export async function construirMallaAsistencia(
             if (!tieneNovedad) {
                 if (!incluirVacios || !activo) continue
                 if (desde && fecha < desde) continue
+                // Nunca ha timbrado y su ficha no tiene operación: aún no trabaja con la app
+                if (!opBase) continue
             }
 
             const esDomingo = esDomingoISO(fecha)
@@ -296,7 +323,7 @@ export async function construirMallaAsistencia(
                 fecha,
                 colaborador,
                 jornada: null,
-                operacion: colaborador.operacion ?? '',
+                operacion: opBase ?? '',
                 estado: tieneNovedad ? 'NOVEDAD' : 'SIN_ASISTENCIA',
                 novedades: novs,
                 esDomingo,
