@@ -1,6 +1,8 @@
 'use client'
 
+import { useState } from 'react'
 import Link from 'next/link'
+import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
     Table,
@@ -10,7 +12,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import { CalendarRange, Inbox } from 'lucide-react'
+import { CalendarRange, Inbox, Search, X } from 'lucide-react'
 import type { ResumenEmpleadoPeriodo } from '@/lib/reportes'
 
 interface Grupo {
@@ -35,7 +37,62 @@ function fmtCOP(n: number): string {
     return `$${Math.round(n).toLocaleString('es-CO')}`
 }
 
-export function AdminTablesClient({ grupos }: { grupos: Grupo[] }) {
+const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+
+export function AdminTablesClient({ grupos: todos }: { grupos: Grupo[] }) {
+    const [busqueda, setBusqueda] = useState('')
+
+    // Búsqueda por cédula (sin puntos ni espacios) o por nombre (sin tildes)
+    const termino = sinTildes(busqueda.trim())
+    const terminoCedula = busqueda.replace(/\D/g, '')
+    const coincide = (row: ResumenEmpleadoPeriodo) => {
+        if (!termino) return true
+        const cedula = String(row.cedula ?? '').replace(/\D/g, '')
+        if (terminoCedula.length >= 3 && cedula.includes(terminoCedula)) return true
+        return !terminoCedula && sinTildes(String(row.nombre ?? '')).includes(termino)
+    }
+    const grupos = termino
+        ? todos.map((g) => ({ ...g, datos: g.datos.filter(coincide) })).filter((g) => g.datos.length > 0)
+        : todos
+
+    const barra = (
+        <div className="relative max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Input
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar por cédula (CC) o nombre…"
+                inputMode="search"
+                className="pl-9 pr-9 bg-white"
+                aria-label="Buscar por cédula o nombre"
+            />
+            {busqueda && (
+                <button
+                    type="button"
+                    onClick={() => setBusqueda('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    aria-label="Limpiar búsqueda"
+                >
+                    <X className="h-4 w-4" />
+                </button>
+            )}
+        </div>
+    )
+
+    if (todos.length > 0 && termino && grupos.length === 0) {
+        return (
+            <div className="space-y-4">
+                {barra}
+                <Card>
+                    <CardContent className="py-12 text-center text-slate-500 text-sm">
+                        Nadie con «{busqueda.trim()}» tiene jornadas en el período filtrado. Revisa las fechas o
+                        las operaciones, o búscalo en Empleados.
+                    </CardContent>
+                </Card>
+            </div>
+        )
+    }
+
     if (grupos.length === 0) {
         return (
             <Card>
@@ -48,6 +105,7 @@ export function AdminTablesClient({ grupos }: { grupos: Grupo[] }) {
 
     return (
         <div className="space-y-4">
+            {barra}
             {grupos.map((grupo, idx) => (
                 <Card key={idx} className="overflow-hidden">
                     <CardHeader className="bg-slate-50/60 border-b py-3 px-5">
