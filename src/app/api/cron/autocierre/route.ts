@@ -104,10 +104,18 @@ export async function GET(request: NextRequest) {
                 domingo.getTime() + 24 * 60 * 60 * 1000 + 5 * 60 * 60 * 1000,
             )
 
-            const { data: empleados } = await supabase
-                .from('usuarios')
-                .select('id')
-                .eq('status', 'activo')
+            // Por páginas: una sola consulta se corta en 1.000 colaboradores
+            const empleados: { id: string }[] = []
+            for (let desde = 0; desde < 100000; desde += 1000) {
+                const { data } = await supabase
+                    .from('usuarios')
+                    .select('id')
+                    .eq('status', 'activo')
+                    .order('id', { ascending: true })
+                    .range(desde, desde + 999)
+                empleados.push(...((data ?? []) as { id: string }[]))
+                if (!data || data.length < 1000) break
+            }
 
             let procesados = 0
 

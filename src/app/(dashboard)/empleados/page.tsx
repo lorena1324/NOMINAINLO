@@ -13,16 +13,26 @@ export default async function EmpleadosPage() {
 
     const supabase = await createClient()
 
-    const empleadosQuery = supabase
-        .from('usuarios')
-        .select('*')
-        .order('nombre', { ascending: true })
-
-    if (profile.rol !== 'admin' && profile.operacion_nombre) {
-        empleadosQuery.eq('operacion', profile.operacion_nombre)
+    // Supabase entrega máximo 1.000 filas por consulta: se traen por páginas para
+    // que aparezca todo el personal (antes se cortaba en las primeras 1.000).
+    const empleados: Record<string, unknown>[] = []
+    for (let desde = 0; desde < 100000; desde += 1000) {
+        let q = supabase
+            .from('usuarios')
+            .select('*')
+            .order('nombre', { ascending: true })
+            .order('id', { ascending: true })
+        if (profile.rol !== 'admin' && profile.operacion_nombre) {
+            q = q.eq('operacion', profile.operacion_nombre)
+        }
+        const { data, error } = await q.range(desde, desde + 999)
+        if (error) {
+            console.error('[empleados] consulta:', error.message)
+            break
+        }
+        empleados.push(...(data ?? []))
+        if (!data || data.length < 1000) break
     }
-
-    const { data: empleados } = await empleadosQuery
 
     // Se consultan directo: getOperacionesAdmin() exige rol admin y hacía fallar
     // esta pantalla para coordinadores y visualizadores.

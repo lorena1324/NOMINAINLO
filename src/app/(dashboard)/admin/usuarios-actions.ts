@@ -1,5 +1,7 @@
 'use server'
 
+import type { User } from '@supabase/supabase-js'
+
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getUserProfile, requireAdmin, type Rol } from '@/lib/auth'
 import { revalidatePath } from 'next/cache'
@@ -29,10 +31,16 @@ export async function listarUsuarios(): Promise<{ success: boolean; data?: Perfi
     }
 
     // Obtener emails desde auth.users via admin client
-    const { data: { users }, error: usersError } = await adminClient.auth.admin.listUsers()
-
-    if (usersError) {
-        return { success: false, error: 'Error obteniendo usuarios auth: ' + usersError.message }
+    // listUsers trae 50 por página: se recorren todas para que ninguna cuenta quede
+    // "Sin email" ni con el estado (activo/suspendido) equivocado.
+    const users: User[] = []
+    for (let page = 1; page <= 50; page++) {
+        const { data, error: usersError } = await adminClient.auth.admin.listUsers({ page, perPage: 1000 })
+        if (usersError) {
+            return { success: false, error: 'Error obteniendo usuarios auth: ' + usersError.message }
+        }
+        users.push(...data.users)
+        if (data.users.length < 1000) break
     }
 
     const usersMap = new Map(users.map(u => [u.id, u]))
