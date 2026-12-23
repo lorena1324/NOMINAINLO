@@ -179,10 +179,21 @@ export function EmpleadosTable({
         }
     }
 
-    const filteredEmpleados = empleados?.filter((emp: any) =>
-        emp.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        emp.id.includes(searchTerm)
-    )
+    // Búsqueda tolerante: sin tildes ni mayúsculas, y la cédula sin puntos, comas ni
+    // espacios (así "1.073.163.401" encuentra a 1073163401, igual que en el Excel).
+    const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const termino = sinTildes(searchTerm.trim())
+    const terminoCedula = searchTerm.replace(/\D/g, '')
+    const filteredEmpleados = empleados?.filter((emp: any) => {
+        if (!termino) return true
+        const cedula = String(emp.id ?? '').replace(/\D/g, '')
+        if (terminoCedula && terminoCedula.length >= 3 && cedula.includes(terminoCedula)) return true
+        return (
+            sinTildes(String(emp.nombre ?? '')).includes(termino) ||
+            sinTildes(String(emp.operacion ?? '')).includes(termino) ||
+            String(emp.id ?? '').includes(searchTerm.trim())
+        )
+    })
 
     return (
         <div className="space-y-4">
